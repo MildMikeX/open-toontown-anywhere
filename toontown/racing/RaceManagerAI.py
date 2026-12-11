@@ -115,6 +115,7 @@ class RaceManagerAI(DirectObject.DirectObject):
                 self.updateTrophiesFromList(playerInfo.avId, trophies)
         if race in self.races:
             race.d_setPlace(playerInfo.avId, totalTime, place, entryFee, qualify, winnings, bonus, trophies, points, circuitTime)
+            race.settleJellybeanFinish(playerInfo, place, bool(qualify))
             if race.isCircuit():
                 self.notify.debug('isCircuit')
                 if race.everyoneDone():

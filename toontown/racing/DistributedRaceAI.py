@@ -6,6 +6,7 @@ from toontown.racing import DistributedGagAI, DistributedProjectileAI
 from direct.task import Task
 import random
 from toontown.racing import Racer, RaceGlobals
+from toontown.racing.RaceJellybeanRewards import AcceptedFinish, RaceJellybeanSettlement
 from direct.distributed.ClockDelta import *
 
 class DistributedRaceAI(DistributedObjectAI.DistributedObjectAI):
@@ -24,6 +25,9 @@ class DistributedRaceAI(DistributedObjectAI.DistributedObjectAI):
         self.finishPending = []
         self.flushPendingTask = None
         self.kickSlowRacersTask = None
+        self.jellybeanStartTask = None
+        self.jellybeanSettlement = None
+        self.jellybeanFinishers = set()
         for avId in avIds:
             if avId and avId in self.air.doId2do:
                 self.avIds.append(avId)
@@ -91,6 +95,11 @@ class DistributedRaceAI(DistributedObjectAI.DistributedObjectAI):
         if self.kickSlowRacersTask:
             taskMgr.remove(self.kickSlowRacersTask)
             self.kickSlowRacersTask = None
+        if self.jellybeanStartTask:
+            taskMgr.remove(self.jellybeanStartTask)
+            self.jellybeanStartTask = None
+        self.jellybeanSettlement = None
+        self.jellybeanFinishers.clear()
         DistributedObjectAI.DistributedObjectAI.requestDelete(self)
         return
 
@@ -231,9 +240,38 @@ class DistributedRaceAI(DistributedObjectAI.DistributedObjectAI):
             self.racers[i].baseTime = self.baseTime
 
         self.sendUpdate('startRace', [globalClockDelta.localToNetworkTime(self.baseTime)])
+        if (self.raceType == RaceGlobals.ToonBattle
+                and not self.jellybeanStartTask and not self.jellybeanSettlement):
+            self.jellybeanStartTask = taskMgr.doMethodLater(
+                self.baseTime - globalClock.getFrameTime(), self.startJellybeanSettlement,
+                self.uniqueName('startJellybeanSettlement'))
         qualTime = RaceGlobals.getQualifyingTime(self.trackId)
         timeout = qualTime + 60 + 3
         self.kickSlowRacersTask = taskMgr.doMethodLater(timeout, self.kickSlowRacers, 'kickSlowRacers')
+
+    def startJellybeanSettlement(self, task):
+        self.jellybeanStartTask = None
+        if self.isDeleted():
+            return
+        # The stock start launches the ready roster, including a rules-screen
+        # timeout. Kicks and departures during the countdown are not starters.
+        starters = [avId for avId in self.avIds if avId in self.racers
+                    and avId not in self.kickedAvIds and not self.racers[avId].exited
+                    and self.air.doId2do.get(avId) is self.racers[avId].avatar]
+        self.jellybeanSettlement = RaceJellybeanSettlement(
+            self.air, self.doId, self.trackId, self.raceType, starters)
+
+    def settleJellybeanFinish(self, racer, place, qualified):
+        if (not self.jellybeanSettlement or racer.avId not in self.jellybeanFinishers
+                or racer.exited or racer.avId in self.kickedAvIds
+                or self.air.doId2do.get(racer.avId) is not racer.avatar):
+            return
+        try:
+            self.jellybeanSettlement.settle(AcceptedFinish(racer.avId, place, qualified))
+        except Exception as error:
+            # The settlement consumes the result before credit; do not retry.
+            self.notify.warning('Race %s jellybean settlement failed for %s: %s'
+                                % (self.doId, racer.avId, error))
 
     def kickSlowRacers(self, task):
         self.kickSlowRacersTask = None
@@ -387,6 +425,9 @@ class DistributedRaceAI(DistributedObjectAI.DistributedObjectAI):
             me.setLapT(numLaps, t, timestamp)
             if me.maxLap == self.lapCount and not me.finished:
                 me.finished = True
+                if (self.jellybeanSettlement and avId in self.jellybeanSettlement.starters
+                        and not me.exited and avId not in self.kickedAvIds):
+                    self.jellybeanFinishers.add(avId)
                 taskMgr.remove('make %s invincible' % id)
                 me.anvilTarget = True
                 someoneIsClose = False
