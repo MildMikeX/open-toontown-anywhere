@@ -10,8 +10,9 @@ from toontown.estate import HouseGlobals
 from toontown.estate.DistributedFurnitureManagerAI import DistributedFurnitureManagerAI
 from toontown.estate.DistributedMailboxAI import DistributedMailboxAI
 from toontown.catalog import CatalogItem, CatalogItemList
-from toontown.catalog.CatalogFurnitureItem import CatalogFurnitureItem
+from toontown.catalog.CatalogFurnitureItem import CatalogFurnitureItem, FLTrunk, MaxTrunkIds
 from toontown.catalog.CatalogWindowItem import CatalogWindowItem
+from toontown.toonbase import ToontownGlobals
 
 SAVE_DIR = 'estate_data'
 STORE = CatalogItem.Customization | CatalogItem.Location
@@ -165,19 +166,24 @@ class DistributedHouseAI(DistributedObjectAI):
         self.extDoor.generateWithRequired(self.estateZone)
         self.intDoor.generateWithRequired(self.interiorZone)
         saved = self.__loadSaved()
-        if saved and self.__isOldStarterRoom(saved):
+        if (saved and self.owner.getMaxAccessories() != ToontownGlobals.MaxAccessories
+                and self.__isOldStarterRoom(saved)):
             saved = {}                                   # an untouched old starter house gets the new starter room, walls and windows
         surfaces = windows = None
+        canRestoreTrunk = saved is not None and all(
+            isinstance(saved.get(key, b''), bytes)
+            for key in ('room', 'attic', 'wallpaper', 'windows', 'surfaces', 'placedWindows'))
+        saved = saved or {}
         try:
             surfaces = list(CatalogItemList.CatalogItemList(saved.get('surfaces', b''), store=CatalogItem.Customization))
             windows = list(CatalogItemList.CatalogItemList(saved.get('placedWindows', b''), store=WINDOW_STORE))
         except Exception:
-            pass
+            canRestoreTrunk = False
         if not windows:
             windows = [CatalogWindowItem(20, placement=2), CatalogWindowItem(20, placement=4)]
         self.interior = DistributedHouseInteriorAI(self.air, self.doId, self.housePos, surfaces, windows)
         self.interior.generateWithRequired(self.interiorZone)
-        self.makeFurniture(saved)
+        self.makeFurniture(saved, canRestoreTrunk)
 
     def __savePath(self):
         return os.path.join(SAVE_DIR, '%d.pickle' % self.ownerId)
@@ -218,19 +224,23 @@ class DistributedHouseAI(DistributedObjectAI):
     def __loadSaved(self):
         try:
             with open(self.__savePath(), 'rb') as f:
-                return pickle.load(f)
-        except Exception:
+                saved = pickle.load(f)
+        except FileNotFoundError:
             return {}
-
-    def makeFurniture(self, saved):
-        room, attic, wallpaper, windows = None, [], [], []
-        try:
-            room = list(CatalogItemList.CatalogItemList(saved['room'], store=STORE))
-            attic = list(CatalogItemList.CatalogItemList(saved['attic'], store=CatalogItem.Customization))
-            wallpaper = list(CatalogItemList.CatalogItemList(saved.get('wallpaper', b''), store=CatalogItem.Customization))
-            windows = list(CatalogItemList.CatalogItemList(saved.get('windows', b''), store=CatalogItem.Customization))
         except Exception:
-            pass
+            return None
+        return saved if isinstance(saved, dict) and saved else None
+
+    def makeFurniture(self, saved, canRestoreTrunk):
+        room, attic, wallpaper, windows = None, [], [], []
+        if saved:
+            try:
+                room = list(CatalogItemList.CatalogItemList(saved['room'], store=STORE))
+                attic = list(CatalogItemList.CatalogItemList(saved['attic'], store=CatalogItem.Customization))
+                wallpaper = list(CatalogItemList.CatalogItemList(saved.get('wallpaper', b''), store=CatalogItem.Customization))
+                windows = list(CatalogItemList.CatalogItemList(saved.get('windows', b''), store=CatalogItem.Customization))
+            except Exception:
+                canRestoreTrunk = False
         if room is None:
             room = self.__defaultItems()
         self.furnitureMgr = DistributedFurnitureManagerAI(self.air, self, self.interior)
@@ -239,8 +249,22 @@ class DistributedHouseAI(DistributedObjectAI):
         self.furnitureMgr.atticWallpaper = wallpaper
         self.furnitureMgr.atticWindows = windows
         self.furnitureMgr.loadFurniture(room)
+        if canRestoreTrunk:
+            self.__restoreMissingTrunk(room, attic)
         self.mailbox = DistributedMailboxAI(self.air, self)
         self.mailbox.generateWithRequired(self.estateZone)
+
+    def __restoreMissingTrunk(self, room, attic):
+        owner = self.owner
+        # Stock mailbox acceptance is the only gameplay path that grants this capacity.
+        # Older builds could save that grant even when writing the furniture failed.
+        if owner.getMaxAccessories() != ToontownGlobals.MaxAccessories:
+            return
+        if any(isinstance(item, CatalogFurnitureItem) and item.getFlags() & FLTrunk
+               for items in (room, attic, owner.onOrder, owner.mailboxContents, owner.awardMailboxContents)
+               for item in items):
+            return
+        self.addAtticItem(CatalogFurnitureItem(MaxTrunkIds[owner.dna.gender == 'f']))
 
     def saveInterior(self, roomItems):
         try:
