@@ -411,6 +411,8 @@ class DistributedGolfHoleAI(DistributedPhysicsWorldAI.DistributedPhysicsWorldAI,
         self.request('WaitSwing')
 
     def setBox(self, pos0, pos1, pos2, quat0, quat1, quat2, quat3, anV0, anV1, anV2, lnV0, lnV1, lnV2):
+        if not self.isCurrentHole() or not self.golfCourse.hasParticipant(self.air.getAvatarIdFromSender()):
+            return
         self.sendUpdate('sendBox', [
          pos0, pos1, pos2, quat0, quat1, quat2, quat3, anV0, anV1, anV2, lnV0, lnV1, lnV2])
 

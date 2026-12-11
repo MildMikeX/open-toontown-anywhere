@@ -8779,6 +8779,11 @@ VineGameTitle = 'Jungle Vines'
 VineGameInstructions = 'Get to the rightmost vine in time. Press Up or Down to climb the vine.  Press Left or Right to change facing and jump.  The lower you are on the vine, the faster you jump off.  Collect the bananas if you can, but avoid the bats and spiders.'
 ValentinesDayStart = "Happy ValenToon's Day!"
 ValentinesDayEnd = "That's all for ValenToon's Day!"
+GolfLeaveCourse = 'Leave Golf Course'
+GolfLeaveTitle = 'Leave Golf Course?'
+GolfLeavePrompt = 'Are you sure you want to leave? You will forfeit your unfinished course progress.'
+GolfLeaveConfirm = 'Leave Course'
+GolfKeepPlaying = 'Keep Playing'
 GolfCourseNames = {0: 'Walk In The Par',
  1: 'Hole Some Fun',
  2: 'The Hole Kit And Caboodle'}
