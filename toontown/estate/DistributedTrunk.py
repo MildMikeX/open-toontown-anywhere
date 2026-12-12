@@ -110,20 +110,16 @@ class DistributedTrunk(DistributedCloset.DistributedCloset):
         if self.isOwner:
             self.accept(self.deleteEvent, self.__handleDelete)
         if not self.closetGUI:
+            self.oldStyle = {ToonDNA.HAT: self.av.getHat(),
+                             ToonDNA.GLASSES: self.av.getGlasses(),
+                             ToonDNA.BACKPACK: self.av.getBackpack(),
+                             ToonDNA.SHOES: self.av.getShoes()}
             self.closetGUI = TrunkGUI.TrunkGUI(self.isOwner, self.purchaseDoneEvent, self.cancelEvent, self.swapHatEvent, self.swapGlassesEvent, self.swapBackpackEvent, self.swapShoesEvent, self.deleteEvent, self.hatList, self.glassesList, self.backpackList, self.shoesList)
             self.closetGUI.load()
             if self.gender != self.ownerGender:
                 self.closetGUI.setGender(self.ownerGender)
             self.closetGUI.enter(base.localAvatar)
             self.closetGUI.showButtons()
-            oldHat = self.av.getHat()
-            oldGlasses = self.av.getGlasses()
-            oldBackpack = self.av.getBackpack()
-            oldShoes = self.av.getShoes()
-            self.oldStyle = {ToonDNA.HAT: oldHat,
-             ToonDNA.GLASSES: oldGlasses,
-             ToonDNA.BACKPACK: oldBackpack,
-             ToonDNA.SHOES: oldShoes}
         return Task.done
 
     def resetCloset(self):
@@ -225,7 +221,7 @@ class DistributedTrunk(DistributedCloset.DistributedCloset):
         else:
             self.notify.warning("we don't know about this item(type = %s)" % which)
             return
-        if len(itemList) > 1:
+        if len(itemList) > 1 and trashItem != ToonDNA.NO_ACCESSORY:
             if trashIndex == 0:
                 swapFunc(1)
             else:
@@ -313,7 +309,6 @@ class DistributedTrunk(DistributedCloset.DistributedCloset):
                         self.av.setBackpack(backpackIdx, backpackTexture, backpackColor)
                     if which & ToonDNA.SHOES:
                         self.av.setShoes(shoesIdx, shoesTexture, shoesColor)
-                    self.av.generateToonAccessories()
         return
 
     def __popupNotOwnerPanel(self):
