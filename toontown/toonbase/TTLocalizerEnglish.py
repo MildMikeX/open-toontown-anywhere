@@ -5809,6 +5809,8 @@ TrunkHatGUI = 'Hats'
 TrunkGlassesGUI = 'Glasses'
 TrunkBackpackGUI = 'Backpacks'
 TrunkShoesGUI = 'Shoes'
+TrunkNoneGUI = '%s: None'
+TrunkUnequipFull = 'Your trunk is full. An accessory could not be put away. It is still equipped.'
 ChatItemQuotes = '"%s"'
 FurnitureNames = {100: 'Armchair',
  105: 'Armchair',
@@ -8385,9 +8387,9 @@ KartTrophyDescriptions = [str(RaceGlobals.QualifiedRaces[0]) + ' ' + RaceHoodSpe
  str(RaceGlobals.WonRaces[1]) + ' ' + RaceHoodUrban + ' ' + Races + ' ' + RaceWon,
  str(RaceGlobals.WonRaces[2]) + ' ' + RaceHoodUrban + ' ' + Races + ' ' + RaceWon,
  str(RaceGlobals.TotalWonRaces) + ' ' + Total + ' ' + Races + ' ' + RaceWon,
- str(RaceGlobals.WonCircuitRaces[0]) + ' ' + RaceTypeCircuit + ' ' + Race + ' ' + RaceQualified,
- str(RaceGlobals.WonCircuitRaces[1]) + ' ' + RaceTypeCircuit + ' ' + Races + ' ' + RaceQualified,
- str(RaceGlobals.WonCircuitRaces[2]) + ' ' + RaceTypeCircuit + ' ' + Races + ' ' + RaceQualified,
+ str(RaceGlobals.QualifiedCircuitRaces[0]) + ' ' + RaceTypeCircuit + ' ' + Race + ' ' + RaceQualified,
+ str(RaceGlobals.QualifiedCircuitRaces[1]) + ' ' + RaceTypeCircuit + ' ' + Races + ' ' + RaceQualified,
+ str(RaceGlobals.QualifiedCircuitRaces[2]) + ' ' + RaceTypeCircuit + ' ' + Races + ' ' + RaceQualified,
  str(RaceGlobals.WonCircuitRaces[0]) + ' ' + RaceTypeCircuit + ' ' + Race + ' ' + RaceWon,
  str(RaceGlobals.WonCircuitRaces[1]) + ' ' + RaceTypeCircuit + ' ' + Races + ' ' + RaceWon,
  str(RaceGlobals.WonCircuitRaces[2]) + ' ' + RaceTypeCircuit + ' ' + Races + ' ' + RaceWon,
@@ -8779,6 +8781,11 @@ VineGameTitle = 'Jungle Vines'
 VineGameInstructions = 'Get to the rightmost vine in time. Press Up or Down to climb the vine.  Press Left or Right to change facing and jump.  The lower you are on the vine, the faster you jump off.  Collect the bananas if you can, but avoid the bats and spiders.'
 ValentinesDayStart = "Happy ValenToon's Day!"
 ValentinesDayEnd = "That's all for ValenToon's Day!"
+GolfLeaveCourse = 'Leave Golf Course'
+GolfLeaveTitle = 'Leave Golf Course?'
+GolfLeavePrompt = 'Are you sure you want to leave? You will forfeit your unfinished course progress.'
+GolfLeaveConfirm = 'Leave Course'
+GolfKeepPlaying = 'Keep Playing'
 GolfCourseNames = {0: 'Walk In The Par',
  1: 'Hole Some Fun',
  2: 'The Hole Kit And Caboodle'}

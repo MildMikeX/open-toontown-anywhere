@@ -142,6 +142,9 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
         self.onAwardOrder = CatalogItemList.CatalogItemList(store=CatalogItem.Customization | CatalogItem.DeliveryDate)
         self.splash = None
         self.tossTrack = None
+        self._movingPieTrack = None
+        self._vpPiePresentation = None
+        self._vpPieLastToss = None
         self.pieTracks = {}
         self.splatTracks = {}
         self.lastTossedPie = 0
@@ -690,7 +693,7 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
         return self.shoesList
 
     def isTrunkFull(self, extraAccessories = 0):
-        numAccessories = (len(self.hatList) + len(self.glassesList) + len(self.backpackList) + len(self.shoesList)) / 3
+        numAccessories = ToonDNA.countStoredAccessories(self.hatList, self.glassesList, self.backpackList, self.shoesList)
         return numAccessories + extraAccessories >= self.maxAccessories
 
     def setMaxClothes(self, max):
@@ -894,11 +897,16 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
         if base.config.GetBool('check-invalid-anims', True):
             if animMultiplier > 1.0 and animName in ['neutral']:
                 animMultiplier = 1.0
+        interrupted = self._movingPieTrack is not None
+        previousState = self.animFSM.getCurrentState() if interrupted else None
+        self._interruptMovingPies(restore=False)
         if self.animFSM.getStateNamed(animName):
             self.animFSM.request(animName, [animMultiplier,
-             ts,
-             callback,
-             extraArgs])
+              ts,
+              callback,
+              extraArgs])
+        if interrupted and self.animFSM.getCurrentState() is previousState:
+            self._restoreMovingPieLocomotion()
         self.cleanupPieInHand()
         return
 
@@ -1429,18 +1437,110 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
 
         return True
 
+    def _vpPieEncounter(self):
+        from toontown.suit.DistributedSellbotBoss import DistributedSellbotBoss
+        playGame = getattr(self.cr, 'playGame', None)
+        place = playGame.getPlace() if playGame else None
+        boss = getattr(place, 'bossCog', None)
+        if isinstance(boss, DistributedSellbotBoss) and self.doId in boss.involvedToons:
+            return boss
+        return None
+
+    def _movingPieBoss(self):
+        boss = self._vpPieEncounter()
+        if boss and boss.getMovingPiePhase() is not None:
+            return boss
+        return None
+
+    @staticmethod
+    def _pieTimeBefore(timestamp, reference):
+        return bool((timestamp - reference) & 0x80000000)
+
+    def _vpPieReplayPhase(self, boss, timestamp):
+        phase = boss.getMovingPiePhase()
+        if phase is None or self.isLocal() or self.isDisconnected:
+            return None
+        if self._pieTimeBefore(timestamp, phase[1]):
+            return None
+        return phase
+
+    def _beginMovingPiePose(self):
+        self.stop()
+        self._movingPiePose = True
+
+    def _endMovingPiePose(self, restore):
+        self.stop('throw')
+        self._movingPiePose = False
+        self.playingAnim = None
+        if restore:
+            self._restoreMovingPieLocomotion()
+
+    def _restoreMovingPieLocomotion(self):
+        if self.standWalkRunReverse is not None:
+            self.setSpeed(self.forwardSpeed, self.rotateSpeed)
+        else:
+            # A remote Toon can still be in a fixed locomotion state while
+            # its normal walking state is synchronizing.
+            state = self.animFSM.getCurrentState().getName()
+            if state in ('neutral', 'walk', 'run'):
+                self.loop(state)
+                self.playingAnim = state
+
+    def _canReplayMovingPiePose(self, boss):
+        zap = boss.activeIntervals.get(self.uniqueName('zap'))
+        state = self.animFSM.getCurrentState().getName()
+        return (state in ('Happy', 'neutral', 'walk', 'run')
+                and not self.isStunned and not self.isDisconnected
+                and not (zap and zap.isPlaying()))
+
+    def _startMovingPieToss(self, toss, delay=0, startTime=0):
+        def begin():
+            if self._movingPieTrack is track:
+                self._beginMovingPiePose()
+
+        def finish():
+            if self._movingPieTrack is track:
+                self._finishMovingPieToss()
+
+        track = Sequence(Wait(delay), Func(begin), toss, Func(finish))
+        self.tossTrack = self._movingPieTrack = track
+        track.start(startTime)
+
+    def _finishMovingPieToss(self):
+        self.tossTrack = self._movingPieTrack = None
+        self._endMovingPiePose(restore=True)
+
+    def _interruptMovingPies(self, restore=True):
+        if self._movingPieTrack is not None:
+            self.cleanupPieInHand(restore)
+
     def presentPie(self, x, y, z, h, p, r, timestamp32):
         if self.numPies <= 0:
             return
         if not launcher.getPhaseComplete(5):
             return
+        boss = self._vpPieEncounter()
+        moving = boss is not None
+        if moving:
+            phase = self._vpPieReplayPhase(boss, timestamp32)
+            if phase is None or not self._canReplayMovingPiePose(boss):
+                return
+            previous = self._vpPiePresentation
+            if previous and previous[0] is phase and (
+                    timestamp32 == previous[1] or self._pieTimeBefore(timestamp32, previous[1])):
+                return
+            previousToss = self._vpPieLastToss
+            if previousToss and previousToss[0] is phase and self._pieTimeBefore(timestamp32, previousToss[1]):
+                return
+            self._vpPiePresentation = (phase, timestamp32)
+        self._interruptMovingPies()
         lastTossTrack = Sequence()
         if self.tossTrack:
             lastTossTrack = self.tossTrack
             tossTrack = None
         ts = globalClockDelta.localElapsedTime(timestamp32, bits=32)
         ts -= self.smoother.getDelay()
-        ival = self.getPresentPieInterval(x, y, z, h, p, r)
+        ival = self.getPresentPieInterval(x, y, z, h, p, r, moving=moving)
         if ts > 0:
             startTime = ts
             lastTossTrack.finish()
@@ -1448,21 +1548,53 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
             ival = Sequence(Wait(-ts), ival)
             lastTossTrack.finish()
             startTime = 0
-        ival = Sequence(ival)
-        ival.start(startTime)
+        if moving:
+            def expire():
+                if self._movingPieTrack is presentation:
+                    self._finishMovingPieToss()
+                    self.cleanupPieModel()
+
+            # Older senders do not announce silent cancels. Bound the observer
+            # pose without putting a timeout on the owning Toon's charge.
+            presentation = Sequence(ival, Wait(3.0), Func(expire))
+            ival = presentation
+        else:
+            ival = Sequence(ival)
         self.tossTrack = ival
+        if moving:
+            # Track for cleanup, but never give remote charging locomotion priority.
+            self._movingPieTrack = ival
+        ival.start(startTime)
         return
 
     def tossPie(self, x, y, z, h, p, r, sequence, power, timestamp32):
+        boss = self._vpPieEncounter()
+        moving = boss is not None
+        replacePose = True
+        if moving:
+            phase = self._vpPieReplayPhase(boss, timestamp32)
+            if phase is None:
+                return
+            previous = self._vpPieLastToss
+            if previous and previous[0] is phase and (
+                    timestamp32 == previous[1] or self._pieTimeBefore(timestamp32, previous[1])):
+                return
+            lastPresentation = self._vpPiePresentation
+            replacePose = not (lastPresentation and lastPresentation[0] is phase
+                               and self._pieTimeBefore(timestamp32, lastPresentation[1]))
         if self.numPies <= 0:
             return
+        if moving:
+            self._vpPieLastToss = (phase, timestamp32)
         if self.numPies != ToontownGlobals.FullPies:
             self.setNumPies(self.numPies - 1)
         self.lastTossedPie = globalClock.getFrameTime()
         if not launcher.getPhaseComplete(5):
             return
+        if replacePose:
+            self._interruptMovingPies()
         lastTossTrack = Sequence()
-        if self.tossTrack:
+        if replacePose and self.tossTrack:
             lastTossTrack = self.tossTrack
             tossTrack = None
         lastPieTrack = Sequence()
@@ -1471,20 +1603,33 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
             del self.pieTracks[sequence]
         ts = globalClockDelta.localElapsedTime(timestamp32, bits=32)
         ts -= self.smoother.getDelay()
-        toss, pie, flyPie = self.getTossPieInterval(x, y, z, h, p, r, power)
+        toss, pie, flyPie = self.getTossPieInterval(x, y, z, h, p, r, power,
+                                                   moving=moving, replayLaunchPose=moving)
         if ts > 0:
             startTime = ts
             lastTossTrack.finish()
             lastPieTrack.finish()
         else:
-            toss = Sequence(Wait(-ts), toss)
+            if not moving:
+                toss = Sequence(Wait(-ts), toss)
             pie = Sequence(Wait(-ts), pie)
             lastTossTrack.finish()
             lastPieTrack.finish()
             startTime = 0
-        self.tossTrack = toss
-        toss.start(startTime)
-        pie = Sequence(pie, Func(self.pieFinishedFlying, sequence))
+        if moving:
+            if replacePose and self._canReplayMovingPiePose(boss):
+                self._startMovingPieToss(toss, max(0, -ts), startTime)
+        else:
+            self.tossTrack = toss
+            toss.start(startTime)
+        if moving:
+            def flightDone():
+                if self.pieTracks.get(sequence) is pie:
+                    self.pieFinishedFlying(sequence)
+
+            pie = Sequence(pie, Func(flightDone))
+        else:
+            pie = Sequence(pie, Func(self.pieFinishedFlying, sequence))
         self.pieTracks[sequence] = pie
         pie.start(startTime)
         return
@@ -1528,6 +1673,7 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
         splat.start(startTime)
 
     def cleanupPies(self):
+        self._interruptMovingPies(restore=False)
         for track in list(self.pieTracks.values()):
             track.finish()
 
@@ -1538,10 +1684,16 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
         self.splatTracks = {}
         self.cleanupPieInHand()
 
-    def cleanupPieInHand(self):
+    def cleanupPieInHand(self, restore=True):
         if self.tossTrack:
-            self.tossTrack.finish()
+            toss = self.tossTrack
             self.tossTrack = None
+            if toss is self._movingPieTrack:
+                self._movingPieTrack = None
+                toss.pause()
+                self._endMovingPiePose(restore)
+            else:
+                toss.finish()
         self.cleanupPieModel()
         return
 
@@ -2697,6 +2849,8 @@ class DistributedToon(DistributedPlayer.DistributedPlayer, Toon.Toon, Distribute
         if getattr(self, 'isDisconnected', 0) and not newState:
             self._lastReconnectTime = globalClock.getRealTime()
         self.isDisconnected = newState
+        if newState:
+            self._interruptMovingPies()
 
     def setResumeContext(self, context):
         if context:

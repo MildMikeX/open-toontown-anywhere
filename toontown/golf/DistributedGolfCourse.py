@@ -15,6 +15,7 @@ from toontown.golf import GolfGlobals
 from toontown.golf import GolfScoreBoard
 from toontown.golf import GolfRewardDialog
 from toontown.toon import ToonHeadFrame
+from toontown.toontowngui import TTDialog
 
 class DistributedGolfCourse(DistributedObject.DistributedObject, FSM, DelayDeletable):
     notify = directNotify.newCategory('DistributedGolfCourse')
@@ -53,6 +54,9 @@ class DistributedGolfCourse(DistributedObject.DistributedObject, FSM, DelayDelet
         self.scoreBoard = None
         self.music = None
         self.loadingCourse = False
+        self.leaveButton = None
+        self.leaveDialog = None
+        self.leavePending = False
         self.exit = False
         self.drivingToons = []
         return
@@ -90,6 +94,7 @@ class DistributedGolfCourse(DistributedObject.DistributedObject, FSM, DelayDelet
 
     def delete(self):
         print('GOLF COURSE DELETE')
+        self.removeLeaveControls()
         taskMgr.remove(self.uniqueName('golf-resume-timeout'))
         self.finishLoadingCourse()
         self.ignore('clientCleanup')
@@ -260,6 +265,43 @@ class DistributedGolfCourse(DistributedObject.DistributedObject, FSM, DelayDelet
 
     def enterPlayHole(self):
         self.finishLoadingCourse()
+        if not self.leaveButton:
+            # The top center stays clear of the aim timer, scorecard, and touch pads.
+            self.leaveButton = DirectButton(
+                parent=aspect2d, pos=(0, 0, 0.935), relief=DGG.RAISED,
+                frameSize=(-0.32, 0.32, -0.055, 0.055),
+                text=TTLocalizer.GolfLeaveCourse, text_scale=0.052, text_pos=(0, -0.015),
+                command=self.confirmLeaveCourse)
+
+    def confirmLeaveCourse(self):
+        if self.state != 'PlayHole' or self.leavePending or self.leaveDialog:
+            return
+        self.leaveDialog = TTDialog.TTDialog(
+            style=TTDialog.TwoChoiceCustom,
+            dialogName=self.uniqueName('leave-golf-course'),
+            text=TTLocalizer.GolfLeaveTitle + '\n\n' + TTLocalizer.GolfLeavePrompt,
+            text_wordwrap=27, fadeScreen=0,
+            buttonSize=(-0.24, 0.24, -0.12, 0.09), buttonPadSF=1.2, button_text_scale=0.055,
+            buttonText=[TTLocalizer.GolfLeaveConfirm, TTLocalizer.GolfKeepPlaying],
+            command=self.handleLeaveConfirmation)
+
+    def handleLeaveConfirmation(self, result):
+        if self.leaveDialog:
+            self.leaveDialog.cleanup()
+            self.leaveDialog = None
+        if result != DGG.DIALOG_OK or self.state != 'PlayHole' or self.leavePending:
+            return
+        self.leavePending = True
+        self.leaveButton['state'] = DGG.DISABLED
+        self.sendUpdate('setAvatarExited', [])
+
+    def removeLeaveControls(self):
+        if self.leaveDialog:
+            self.leaveDialog.cleanup()
+            self.leaveDialog = None
+        if self.leaveButton:
+            self.leaveButton.destroy()
+            self.leaveButton = None
 
     def finishLoadingCourse(self):
         if self.loadingCourse:
@@ -299,6 +341,7 @@ class DistributedGolfCourse(DistributedObject.DistributedObject, FSM, DelayDelet
 
     def enterCleanup(self):
         print('GOLF COURSE CLEANUP')
+        self.removeLeaveControls()
         taskMgr.remove(self.uniqueName('golf-resume-timeout'))
         self.finishLoadingCourse()
         base.localAvatar.stopSleepWatch()
@@ -408,6 +451,7 @@ class DistributedGolfCourse(DistributedObject.DistributedObject, FSM, DelayDelet
             self.demand('WaitReward')
 
     def enterWaitReward(self):
+        self.removeLeaveControls()
         self.scoreBoard.showBoardFinal()
         if self.curHoleDoId != 0:
             av = base.cr.doId2do.get(self.curHoleDoId)

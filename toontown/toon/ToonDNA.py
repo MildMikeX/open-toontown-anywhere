@@ -1714,6 +1714,12 @@ HAT = 1
 GLASSES = 2
 BACKPACK = 4
 SHOES = 8
+NO_ACCESSORY = (0, 0, 0)
+
+
+def countStoredAccessories(*inventories):
+    return sum(tuple(items[i:i + 3]) != NO_ACCESSORY
+               for items in inventories for i in range(0, len(items), 3))
 MakeAToonBoyBottoms = []
 MakeAToonBoyShirts = []
 MakeAToonGirlBottoms = []
