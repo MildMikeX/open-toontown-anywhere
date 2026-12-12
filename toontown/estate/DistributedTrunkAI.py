@@ -2,8 +2,9 @@ from direct.directnotify import DirectNotifyGlobal
 from toontown.estate.DistributedClosetAI import DistributedClosetAI
 from toontown.estate import ClosetGlobals
 from toontown.toon import ToonDNA
+from toontown.toonbase import TTLocalizer
 
-NONE = (0, 0, 0)
+NONE = ToonDNA.NO_ACCESSORY
 
 
 class DistributedTrunkAI(DistributedClosetAI):
@@ -20,7 +21,7 @@ class DistributedTrunkAI(DistributedClosetAI):
 
     def __init__(self, air, furnitureMgr, catalogItem):
         DistributedClosetAI.__init__(self, air, furnitureMgr, catalogItem)
-        self.holidayPreviewSlots = 0
+        self.previewSlots = 0
 
     def _state(self, mode, av):
         lists = [list(getattr(av, self.KINDS[k][2])()) if av else [] for k in self.ORDER]
@@ -31,11 +32,14 @@ class DistributedTrunkAI(DistributedClosetAI):
         taskMgr.remove(self.uniqueName('timeout'))
         if self.customerId:
             av = self.air.doId2do.get(self.customerId)
-            if self.holidayPreviewSlots and av:
-                worn = [value for kind in self.ORDER for value in getattr(av, self.KINDS[kind][0])()]
-                self.sendUpdate('setCustomerDNA', [self.customerId] + worn + [self.holidayPreviewSlots])
+            if av:
+                # Local and observer previews both use the rendered Toon. Resend
+                # the saved values, including any selection that could not fit.
+                for kind, (getWorn, wear, _, _) in self.KINDS.items():
+                    if self.previewSlots & kind:
+                        getattr(av, 'd_' + wear[2:])(*getattr(av, getWorn)())
             self.ignore(self.air.getAvatarExitEvent(self.customerId))
-        self.holidayPreviewSlots = 0
+        self.previewSlots = 0
         self.customerId = 0
         self.sendUpdate('setState', [ClosetGlobals.CLOSED, 0, self.getOwnerId(), 'm', [], [], [], []])
 
@@ -53,18 +57,20 @@ class DistributedTrunkAI(DistributedClosetAI):
                     if not (ToonDNA.isValidAccessory(*item, kind) and av.isValidAccessorySetting(kind, *item)):
                         return
         if finished == 0:                         # live preview for everyone watching
-            for kind in (ToonDNA.HAT, ToonDNA.BACKPACK):
-                if which & kind:
-                    worn = getattr(av, self.KINDS[kind][0])()
-                    if (ToonDNA.isUnofferedHolidayAccessory(kind, chosen[kind][0])
-                            or ToonDNA.isUnofferedHolidayAccessory(kind, worn[0])):
-                        self.holidayPreviewSlots |= kind
+            self.previewSlots |= which
             self.sendUpdate('setCustomerDNA', [avId] + list(args[:12]) + [which])
             return
         if finished == 2 and avId == self.getOwnerId():
+            # Equipping from storage can free a slot for an unequip in the same checkout.
             for kind in self.ORDER:
-                if which & kind:
+                if which & kind and chosen[kind] != NONE:
                     self.__wear(av, kind, chosen[kind])
+            full = False
+            for kind in self.ORDER:
+                if which & kind and chosen[kind] == NONE and not self.__wear(av, kind, NONE):
+                    full = True
+            if full:
+                av.d_setSystemMessage(0, TTLocalizer.TrunkUnequipFull)
         self.d_setMovie(ClosetGlobals.CLOSET_MOVIE_COMPLETE, avId)
         self._finish()
         self.d_setMovie(ClosetGlobals.CLOSET_MOVIE_CLEAR, 0)
@@ -73,23 +79,33 @@ class DistributedTrunkAI(DistributedClosetAI):
         getWorn, wear, getList, setList = self.KINDS[kind]
         cur = tuple(getattr(av, getWorn)())
         if want == cur:
-            return
-        items = list(getattr(av, getList)())
-        for i in range(0, len(items), 3):
-            if tuple(items[i:i + 3]) == want:
-                items[i:i + 3] = list(cur)            # what was worn goes back in the trunk (even "nothing", so it can be chosen again)
-                getattr(av, setList)(items)
-                getattr(av, wear)(*want)
-                return
-        self.notify.warning('%s chose an accessory they do not own: %s %s' % (av.doId, kind, want))
+            return True
+        raw = getattr(av, getList)()
+        items = [tuple(raw[i:i + 3]) for i in range(0, len(raw), 3)]
+        items = [item for item in items if item != NONE]
+        if want == NONE:
+            if av.isTrunkFull():
+                return False
+            items.append(cur)
+        elif want in items:
+            index = items.index(want)
+            items[index:index + 1] = [] if cur == NONE else [cur]
+        else:
+            self.notify.warning('%s chose an accessory they do not own: %s %s' % (av.doId, kind, want))
+            return False
+        getattr(av, setList)([value for item in items for value in item])
+        getattr(av, wear)(*want)
+        return True
 
     def removeItem(self, idx, texture, color, which):
+        item = (idx, texture, color)
+        if item == NONE:
+            return
         avId = self.air.getAvatarIdFromSender()
         av = self.air.doId2do.get(avId)
         if av is None or avId != self.customerId or avId != self.getOwnerId() or which not in self.KINDS:
             return
         getWorn, wear, getList, setList = self.KINDS[which]
-        item = (idx, texture, color)
         items = list(getattr(av, getList)())
         for i in range(0, len(items), 3):
             if tuple(items[i:i + 3]) == item:
@@ -97,6 +113,6 @@ class DistributedTrunkAI(DistributedClosetAI):
                 getattr(av, setList)(items)
                 break
         else:
-            if tuple(getattr(av, getWorn)()) == item and item != NONE:
+            if tuple(getattr(av, getWorn)()) == item:
                 getattr(av, wear)(*NONE)            # threw away the one being worn
         self._state(ClosetGlobals.OPEN, av)

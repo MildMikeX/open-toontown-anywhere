@@ -5809,6 +5809,8 @@ TrunkHatGUI = 'Hats'
 TrunkGlassesGUI = 'Glasses'
 TrunkBackpackGUI = 'Backpacks'
 TrunkShoesGUI = 'Shoes'
+TrunkNoneGUI = '%s: None'
+TrunkUnequipFull = 'Your trunk is full. An accessory could not be put away. It is still equipped.'
 ChatItemQuotes = '"%s"'
 FurnitureNames = {100: 'Armchair',
  105: 'Armchair',
