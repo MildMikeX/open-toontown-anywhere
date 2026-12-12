@@ -492,6 +492,7 @@ class Toon(Avatar.Avatar, ToonHead):
         self.pieType = 0
         self.pieModel = None
         self.__pieModelType = None
+        self._movingPiePose = False
         self.pieScale = 1.0
         self.hatNodes = []
         self.holidayAnimations = None
@@ -1423,6 +1424,8 @@ class Toon(Avatar.Avatar, ToonHead):
                 action = OTPGlobals.WALK_INDEX
             else:
                 action = OTPGlobals.STAND_INDEX
+            if self._movingPiePose:
+                return action
             anim, rate = self.standWalkRunReverse[action]
             self.motion.enter()
             self.motion.setState(anim, rate)
@@ -2909,7 +2912,7 @@ class Toon(Avatar.Avatar, ToonHead):
             self.pieScale = self.pieModel.getScale()
         return self.pieModel
 
-    def getPresentPieInterval(self, x, y, z, h, p, r):
+    def getPresentPieInterval(self, x, y, z, h, p, r, moving=False):
         from toontown.toonbase import ToontownBattleGlobals
         from toontown.battle import BattleProps
         from toontown.battle import MovieUtil
@@ -2921,10 +2924,17 @@ class Toon(Avatar.Avatar, ToonHead):
         if pieType == 'actor':
             animPie = ActorInterval(pie, pieName, startFrame=0, endFrame=31)
             pingpongPie = Func(pie.pingpong, pieName, fromFrame=32, toFrame=47)
-        track = Sequence(Func(self.setPosHpr, x, y, z, h, p, r), Func(pie.reparentTo, self.rightHand), Func(pie.setPosHpr, 0, 0, 0, 0, 0, 0), Parallel(pie.scaleInterval(1, self.pieScale, startScale=MovieUtil.PNT3_NEARZERO), ActorInterval(self, 'throw', startFrame=0, endFrame=31), animPie), Func(self.pingpong, 'throw', fromFrame=32, toFrame=47), pingpongPie)
+        track = Sequence()
+        if not moving:
+            track.append(Func(self.setPosHpr, x, y, z, h, p, r))
+        track.extend((Func(pie.reparentTo, self.rightHand), Func(pie.setPosHpr, 0, 0, 0, 0, 0, 0),
+                      Parallel(pie.scaleInterval(1, self.pieScale, startScale=MovieUtil.PNT3_NEARZERO),
+                               ActorInterval(self, 'throw', startFrame=0, endFrame=31), animPie),
+                      Func(self.pingpong, 'throw', fromFrame=32, toFrame=47), pingpongPie))
         return track
 
-    def getTossPieInterval(self, x, y, z, h, p, r, power, beginFlyIval = Sequence()):
+    def getTossPieInterval(self, x, y, z, h, p, r, power, beginFlyIval = Sequence(),
+                           moving=False, replayLaunchPose=False):
         from toontown.toonbase import ToontownBattleGlobals
         from toontown.battle import BattleProps
         pie = self.getPieModel()
@@ -2941,11 +2951,42 @@ class Toon(Avatar.Avatar, ToonHead):
         proj = ProjectileInterval(None, startPos=Point3(0, 0, 0), endPos=Point3(0, dist, 0), duration=time)
         relVel = proj.startVel
 
-        def getVelocity(toon = self, relVel = relVel):
-            return render.getRelativeVector(toon, relVel)
+        def positionPie():
+            if replayLaunchPose:
+                # VP messages carry the flight's launch pose, not an animation root pose.
+                launch = render.attachNewNode('pieLaunch')
+                launch.setPosHpr(x, y, z, h, p, r)
+                launch.setScale(self.getScale(render))
+                try:
+                    flyPie.setPosHpr(launch, 0.52, 0.97, 2.24, 89.42, -10.56, 87.94)
+                finally:
+                    launch.removeNode()
+            else:
+                flyPie.setPosHpr(self, 0.52, 0.97, 2.24, 89.42, -10.56, 87.94)
 
-        toss = Track((0, Sequence(Func(self.setPosHpr, x, y, z, h, p, r), Func(pie.reparentTo, self.rightHand), Func(pie.setPosHpr, 0, 0, 0, 0, 0, 0), Parallel(ActorInterval(self, 'throw', startFrame=48), animPie), Func(self.loop, 'neutral'))), (16.0 / 24.0, Func(pie.detachNode)))
-        fly = Track((14.0 / 24.0, SoundInterval(sound, node=self)), (16.0 / 24.0, Sequence(Func(flyPie.reparentTo, render), Func(flyPie.setScale, self.pieScale), Func(flyPie.setPosHpr, self, 0.52, 0.97, 2.24, 89.42, -10.56, 87.94), beginFlyIval, ProjectileInterval(flyPie, startVel=getVelocity, duration=3), Func(flyPie.detachNode))))
+        def getVelocity():
+            if replayLaunchPose:
+                transform = TransformState.makePosHprScale(Point3(x, y, z), Vec3(h, p, r), self.getScale(render))
+                return transform.getMat().xformVec(relVel)
+            return render.getRelativeVector(self, relVel)
+
+        anim = Sequence()
+        if not moving:
+            anim.append(Func(self.setPosHpr, x, y, z, h, p, r))
+        anim.extend((Func(pie.reparentTo, self.rightHand), Func(pie.setPosHpr, 0, 0, 0, 0, 0, 0),
+                     Parallel(ActorInterval(self, 'throw', startFrame=48), animPie)))
+        if not moving:
+            anim.append(Func(self.loop, 'neutral'))
+        toss = Track((0, anim), (16.0 / 24.0, Func(pie.detachNode)))
+        flight = Sequence(Func(flyPie.reparentTo, render), Func(flyPie.setScale, self.pieScale),
+                          Func(positionPie), beginFlyIval, ProjectileInterval(flyPie, startVel=getVelocity, duration=3),
+                          Func(flyPie.detachNode))
+        if moving and not replayLaunchPose:
+            # Only the still-owned launch callback starts the real projectile.
+            toss.append((14.0 / 24.0, SoundInterval(sound, node=self)))
+            fly = flight
+        else:
+            fly = Track((14.0 / 24.0, SoundInterval(sound, node=self)), (16.0 / 24.0, flight))
         return (toss, fly, flyPie)
 
     def getPieSplatInterval(self, x, y, z, pieCode):
