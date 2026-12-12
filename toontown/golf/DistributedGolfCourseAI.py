@@ -62,6 +62,7 @@ class DistributedGolfCourseAI(DistributedObjectAI.DistributedObjectAI, FSM):
         self.newHoleBest = {}
         self.newCourseBest = {}
         self.newCups = {}
+        self.courseResultsProcessed = False
         self.drivingToons = []
         self.__barrier = None
         self.winnerByTieBreak = 0
@@ -416,9 +417,12 @@ class DistributedGolfCourseAI(DistributedObjectAI.DistributedObjectAI, FSM):
         pass
 
     def enterWaitReward(self):
+        if self.courseResultsProcessed:
+            return
+        self.courseResultsProcessed = True
         self.updateHistoryForCourseComplete()
-        self.awardTrophies()
-        self.awardCups()
+        previousHistories = self.awardTrophies()
+        self.awardCups(previousHistories)
         self.awardHoleBest()
         self.awardCourseBest()
         self.recordHoleInOne()
@@ -592,8 +596,8 @@ class DistributedGolfCourseAI(DistributedObjectAI.DistributedObjectAI, FSM):
         return
 
     def incrementEndingHistory(self, avId, historyIndex):
-        if avId in self.endingHistory and historyIndex in GolfGlobals.TrophyRequirements:
-            maximumAmount = GolfGlobals.TrophyRequirements[historyIndex][-1]
+        if avId in self.endingHistory and historyIndex in GolfGlobals.HistoryCeilings:
+            maximumAmount = GolfGlobals.HistoryCeilings[historyIndex]
             if self.endingHistory[avId][historyIndex] < maximumAmount:
                 self.endingHistory[avId][historyIndex] += 1
 
@@ -786,12 +790,15 @@ class DistributedGolfCourseAI(DistributedObjectAI.DistributedObjectAI, FSM):
             self.winnerByTieBreak = winnerAvId
 
     def awardTrophies(self):
+        previousHistories = {}
         stillPlaying = self.getStillPlayingAvIds()
         for avId in stillPlaying:
             av = simbase.air.doId2do.get(avId)
             if av:
-                oldHistory = self.startingHistory[avId]
-                endingHistory = self.endingHistory[avId]
+                oldHistory = av.getGolfHistory()[:]
+                previousHistories[avId] = oldHistory
+                endingHistory = [max(saved, earned)
+                                 for saved, earned in zip(oldHistory, self.endingHistory[avId])]
                 oldTrophies = GolfGlobals.calcTrophyListFromHistory(oldHistory)
                 endingTrophies = GolfGlobals.calcTrophyListFromHistory(endingHistory)
                 av.b_setGolfHistory(endingHistory)
@@ -806,29 +813,28 @@ class DistributedGolfCourseAI(DistributedObjectAI.DistributedObjectAI, FSM):
                         newTrophies.append(False)
 
                 self.newTrophies[avId] = newTrophies
+        return previousHistories
 
-    def awardCups(self):
+    def awardCups(self, previousHistories):
         stillPlaying = self.getStillPlayingAvIds()
         for avId in stillPlaying:
             av = simbase.air.doId2do.get(avId)
-            if av:
+            if av and avId in previousHistories and avId not in self.newCups:
                 oldHistory = self.startingHistory[avId]
                 endingHistory = self.endingHistory[avId]
                 oldCups = GolfGlobals.calcCupListFromHistory(oldHistory)
+                currentCups = GolfGlobals.calcCupListFromHistory(previousHistories[avId])
                 endingCups = GolfGlobals.calcCupListFromHistory(endingHistory)
-                newCups = []
-                for index in range(len(oldCups)):
-                    if not oldCups[index] and endingCups[index]:
+                newCups = [earned and not old and not current
+                           for old, current, earned in zip(oldCups, currentCups, endingCups)]
+                self.newCups[avId] = newCups
+                for index, earned in enumerate(newCups):
+                    if earned:
                         self.notify.debug('New Trophy %d' % index)
-                        newCups.append(True)
                         self.air.writeServerEvent('golf_cup', avId, '%s' % index)
                         newMaxHp = av.getMaxHp() + 1
                         av.b_setMaxHp(newMaxHp)
                         av.toonUp(newMaxHp)
-                    else:
-                        newCups.append(False)
-
-                self.newCups[avId] = newCups
 
     def awardHoleBest(self):
         stillPlaying = self.getStillPlayingAvIds()
